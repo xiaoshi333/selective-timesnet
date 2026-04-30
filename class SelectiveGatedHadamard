@@ -1,0 +1,37 @@
+import torch
+import torch.nn as nn
+
+class SelectiveGatedHadamard(nn.Modn.Module):
+    def __init__(self, d_model, temp_idx=1, humi_idx=2, dropout=0.1):
+        super().__init__()
+        self.temp_idx = temp_idx
+        self.humi_idx = humi_idx
+
+        # 门控网络：输入2维（单个特征的数值嵌入和分类嵌入拼接）
+        self.gate = nn.Sequential(
+            nn.Linear(2, d_model),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(d_model, 1),
+            nn.Sigmoid()
+        )
+
+    def forward(self, v_emb, q_emb):
+        # 克隆原始特征
+        fused = v_emb.clone()
+
+        # 温度特征融合
+        v_temp = v_emb[:, :, self.temp_idx].unsqueeze(-1)
+        q_temp = q_emb[:, :, self.temp_idx % q_emb.size(-1)].unsqueeze(-1)
+        alpha_temp = self.gate(torch.cat([v_temp, q_temp], dim=-1))
+        fused_temp = alpha_temp * v_temp + (1 - alpha_temp) * (v_temp * q_temp)
+        fused[:, :, self.temp_idx] = fused_temp.squeeze(-1)
+
+        # 湿度特征融合
+        v_humi = v_emb[:, :, self.humi_idx].unsqueeze(-1)
+        q_humi = q_emb[:, :, self.humi_idx % q_emb.size(-1)].unsqueeze(-1)
+        alpha_humi = self.gate(torch.cat([v_humi, q_humi], dim=-1))
+        fused_humi = alpha_humi * v_humi + (1 - alpha_humi) * (v_humi * q_humi)
+        fused[:, :, self.humi_idx] = fused_humi.squeeze(-1)
+
+        return fused
